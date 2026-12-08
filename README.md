@@ -106,9 +106,9 @@ bb thread-resolved check <thread-id> [--json]  # ask again now
 ## Develop
 
 ```sh
-npm ci
-npm run check                      # typecheck, tests, bb plugin build
-npm run check:git-install          # build as a git install does, without dev dependencies
+bun install --frozen-lockfile
+bun run check                      # typecheck, tests, bb plugin build
+bun run check:git-install          # build as a git install does, without dev dependencies
 bb plugin install . --yes
 ```
 
@@ -117,7 +117,7 @@ threads. This re-judges each thread with this checkout's question and prints
 one JSON confidence per line, without touching stored verdicts:
 
 ```sh
-bb thread-resolved list --json | jq -r '.[].threadId' | npx tsx scripts/replay.ts
+bb thread-resolved list --json | jq -r '.[].threadId' | bun scripts/replay.ts
 ```
 
 It uses the configured model. Pass `--model opencode/jev-1.13-free` to try
@@ -126,11 +126,11 @@ another without changing settings.
 ## Release
 
 ```sh
-npm version patch                  # bumps package.json, commits, tags vX.Y.Z
+bun pm version patch                  # bumps package.json, commits, tags vX.Y.Z
 git push --follow-tags
 ```
 
-The Release workflow checks the tag matches `package.json`, runs `npm run
+The Release workflow checks the tag matches `package.json`, runs `bun run
 check`, and publishes a GitHub release. bb installs from the tag itself, so
 never move a published tag; ship a fix as a new version.
 

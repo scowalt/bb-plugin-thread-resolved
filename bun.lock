@@ -5,7 +5,7 @@
     "": {
       "name": "bb-plugin-thread-resolved",
       "dependencies": {
-        "zod": "^4.6.5",
+        "zod": "4.6.7",
       },
       "devDependencies": {
         "@get-bb/plugin-sdk": "0.6.146",
@@ -38,6 +38,7 @@
       },
     },
   },
+  "trustedDependencies": [],
   "packages": {
     "@emnapi/core": ["@emnapi/core@2.0.0-beta.2", "", { "dependencies": { "@emnapi/wasi-threads": "2.2.0", "tslib": "^2.4.0" } }, "sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A=="],
 

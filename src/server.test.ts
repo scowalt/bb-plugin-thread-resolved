@@ -53,7 +53,9 @@ async function start(events: object[] = [], withChild = false, settings: Record<
     sdk: {
       threads: {
         list: (args) =>
-          args?.archived ? [] : [...threads.values()].filter((t) => args?.threadIds?.includes(t.id) ?? true),
+          args.archived
+            ? []
+            : [...threads.values()].filter((t) => args.threadIds?.includes(t.id) ?? true).slice(0, args.limit),
         experimental_listDescendants: (args) => ({
           threads: (args?.threadIds ?? []).map((threadId: string) => ({
             threadId,

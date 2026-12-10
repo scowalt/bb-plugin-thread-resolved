@@ -207,7 +207,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function listThreads(ids: readonly string[], archived: boolean): Promise<ListedThread[]> {
     if (ids.length === 0) return [];
-    return bb.sdk.threads.list({ threadIds: ids.slice(0, 200), includeHidden: true, archived });
+    const threadIds = ids.slice(0, 200);
+    return bb.sdk.threads.list({ threadIds, limit: threadIds.length, includeHidden: true, archived });
   }
 
   /** Each related thread as it is now, or null once deleted. */

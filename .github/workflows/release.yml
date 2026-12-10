@@ -1,6 +1,6 @@
 name: Release
 
-# Push a vX.Y.Z tag (`npm version patch && git push --follow-tags`) to publish.
+# Push a vX.Y.Z tag (`bun pm version patch && git push --follow-tags`) to publish.
 # bb installs releases from these tags: git:https://github.com/scowalt/bb-plugin-thread-resolved.git@^0.1.0
 on:
   push:
@@ -14,20 +14,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          node-version: 22
-          cache: npm
+          bun-version: 1.4.4
       - name: Tag matches package.json version
         run: |
-          version="v$(node -p 'require("./package.json").version')"
+          version="v$(bun -p 'require("./package.json").version')"
           if [ "$version" != "$GITHUB_REF_NAME" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
             exit 1
           fi
-      - run: npm ci
+      - run: bun install --frozen-lockfile
       - name: Typecheck, test and build
-        run: npm run check
+        run: bun run check
+      - name: Build the way `bb plugin install git:` does (no dev dependencies)
+        run: bun run check:git-install
       - name: Package the built plugin
         run: tar -czf "thread-resolved-$GITHUB_REF_NAME.tgz" package.json README.md LICENSE skills dist
       - name: Publish the GitHub release

@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-thread-resolved",
-  "version": "0.1.0",
+  "version": "0.4.2",
   "type": "module",
   "engines": {
     "bb": ">=0.49",
@@ -16,7 +16,7 @@
     "app": "./app.tsx"
   },
   "dependencies": {
-    "zod": "^4.6.5"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@get-bb/plugin-sdk": "0.6.146",
@@ -47,12 +47,14 @@
     "vaul": "^1.1.2",
     "vitest": "^4.1.12"
   },
+  "trustedDependencies": [],
   "description": "Shows a checkmark on bb threads whose work is resolved or picked up by another thread",
   "scripts": {
-    "build": "bb plugin build .",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "check": "npm run typecheck && npm test && npm run build"
+    "build": "bun --bun run bb plugin build .",
+    "typecheck": "bun --bun run tsc --noEmit",
+    "test": "bun --bun run vitest run",
+    "check": "bun run typecheck && bun run test && bun run build",
+    "check:git-install": "scripts/git-install-build.sh"
   },
   "license": "MIT",
   "repository": {

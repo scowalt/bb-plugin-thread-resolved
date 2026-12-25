@@ -17,8 +17,13 @@ head=$(git rev-parse HEAD)
 git fetch --quiet --tags origin
 tag=$(git tag --list 'v*' | sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/p' | sort -V | tail -n1)
 released=$(git merge-base "$tag" "$head")
+why="$tag already has every change that ships"
 
-if [[ $released != "$head" ]] && ! git diff --quiet "$released" "$head" -- . "${not_shipped[@]}"; then
+if [[ $released == "$head" ]] || git diff --quiet "$released" "$head" -- . "${not_shipped[@]}"; then
+  :
+elif ! git diff --quiet "$head" origin/main -- . "${not_shipped[@]}"; then
+  why="this commit is out of date: main has changed what ships since, and the newer commit's run decides what to release"
+else
   IFS=. read -r major minor patch <<<"${tag#v}"
   manifest=$(bun -e 'console.log((await Bun.file("package.json").json()).version)')
   version=$(printf '%s\n' "$major.$minor.$((patch + 1))" "$manifest" | sort -V | tail -n1)
@@ -33,7 +38,7 @@ if [[ $released != "$head" ]] && ! git diff --quiet "$released" "$head" -- . "${
 fi
 
 if gh release view "$tag" >/dev/null 2>&1; then
-  echo "::notice::Nothing to release: $tag already has every change that ships"
+  echo "::notice::Nothing to release: $why"
   exit 0
 fi
 
@@ -41,7 +46,13 @@ git checkout --quiet --detach "$tag"
 bun install --frozen-lockfile
 bun run build
 bun run check:git-install
-git push origin "refs/tags/$tag"
+if ! git push origin "refs/tags/$tag"; then
+  git fetch --quiet origin
+  if ! git diff --quiet "$tag" origin/main -- .github/workflows; then
+    echo "::error::GitHub refused tag $tag because the workflow files on main changed after this commit. Running this job again will not help: the next push to main releases these changes."
+  fi
+  exit 1
+fi
 
 name=${GITHUB_REPOSITORY#*/bb-plugin-}
 files=(package.json README.md LICENSE dist)

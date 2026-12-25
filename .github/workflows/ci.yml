@@ -16,8 +16,32 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.4
+      - name: Version in package.json is plain X.Y.Z
+        run: |
+          bun -e 'const { version } = await Bun.file("package.json").json(); if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`package.json version ${version} is not plain X.Y.Z`)'
       - run: bun install --frozen-lockfile
       - name: Typecheck, test and build
         run: bun run check
       - name: Build the way `bb plugin install git:` does (no dev dependencies)
         run: bun run check:git-install
+  release:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Publish the next version if what ships changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release.sh

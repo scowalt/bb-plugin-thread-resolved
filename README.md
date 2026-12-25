@@ -125,14 +125,21 @@ another without changing settings.
 
 ## Release
 
-```sh
-bun pm version patch                  # bumps package.json, commits, tags vX.Y.Z
-git push --follow-tags
-```
+Merge to `main`. When the `check` job passes, the `release` job in the CI
+workflow tags the next patch version and publishes a GitHub release, unless
+only the README, tests, CI files or scripts changed since the last tag. There is no
+tag or version bump to do by hand.
 
-The Release workflow checks the tag matches `package.json`, runs `bun run
-check`, and publishes a GitHub release. bb installs from the tag itself, so
-never move a published tag; ship a fix as a new version.
+The tagged commit sits on top of the `main` commit and sets the version in
+`package.json`, so the version on `main` stays behind the latest tag. To
+release a minor or major version, set a version above the latest tag in
+`package.json` in your pull request.
+
+A `^0.x.y` install range admits patches only, so after a minor bump each
+install needs `bb plugin update thread-resolved --range '^<version>'`.
+
+bb installs releases from these tags and never accepts a moved tag, so never
+move or delete one. Ship a fix as a new version.
 
 ## License
 

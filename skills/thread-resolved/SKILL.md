@@ -5,7 +5,7 @@ description: Read or refresh the Thread Resolved plugin's verdict on whether a b
 
 # Thread Resolved
 
-The plugin asks an OpenCode decision model, for every idle visible thread
+The plugin asks the configured decision model, for every idle visible thread
 updated in the last few days, "Is all of the work for this thread either
 resolved or picked up by another thread?". The model answers with a confidence
 from 0 to 1. It also picks the most likely of four levels of how much of the
@@ -30,4 +30,12 @@ bb thread-resolved check <thread-id> [--json]  # ask the model again now
 
 Settings (`bb plugin config thread-resolved`): `decisionModel` (default
 `opencode-go/jev-1.14`), `checksPerDay` (default 500), `threshold` (default
-0.7), `apiKey` (empty reads OpenCode's saved key), `lookbackDays` (default 3).
+0.7), `apiKey` (OpenCode only, empty reads OpenCode's saved key), `lookbackDays` (default 3).
+
+`openai/gpt-6-luna` sends the thread and related thread details to OpenAI
+Decisions instead of OpenCode. It reads only the plain text key file
+`~/.config/bb-thread-resolved/openai-api-key` on the bb server. Never print the key.
+There is no fallback. A refusal or malformed answer counts against `checksPerDay`
+if the HTTP status is 2xx. Successful checks log the returned model, organization,
+and request ID in `bb plugin logs thread-resolved`. Changing models keeps stored
+verdicts. Use `check` to ask the new model now.

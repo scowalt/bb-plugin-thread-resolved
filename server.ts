@@ -14,6 +14,7 @@ import {
   askVerdict,
   buildState,
   DEFAULT_DECISION_MODEL,
+  loadOpenAIConfig,
   ModelError,
   parseDecisionModel,
   PROMPT_VERSION,
@@ -37,8 +38,6 @@ const RETRY_AFTER_ERROR_MS = 10 * 60_000;
 const RELATED_RECHECK_MS = 15 * 60_000;
 const PAUSE_AFTER_RATE_LIMIT_MS = 5 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
-// The decision model reads at most 32k tokens; a thread too long at one
-// budget is retried at the next.
 const TRANSCRIPT_BUDGETS = [60_000, 30_000, 15_000];
 const EVENT_PAGE = 100;
 
@@ -63,7 +62,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "string",
       label: "Decision model",
       description:
-        "OpenCode decision model as provider/model: opencode-go/jev-1.14 (your OpenCode Go plan), or a Console model such as opencode/jev-1.13-free (free, limited daily allowance) or opencode/jev-1.13 (pay-as-you-go balance).",
+        "Use opencode-go/jev-1.14, a Console model such as opencode/jev-1.13-free or opencode/jev-1.13, or openai/gpt-6-luna. OpenAI requires openai-api-key and organization files in ~/.config/bb-thread-resolved/.",
       default: DEFAULT_DECISION_MODEL,
     },
     threshold: {
@@ -75,7 +74,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
     apiKey: {
       type: "string",
-      label: "API key",
+      label: "OpenCode API key",
       description: "Leave empty to use the key OpenCode saved in ~/.local/share/opencode/auth.json.",
       secret: true,
     },
@@ -174,6 +173,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function modelConfig(): Promise<ModelConfig> {
     const { decisionModel, apiKey } = await settings.get();
     const model = parseDecisionModel(decisionModel);
+    if (model.provider === "openai") return loadOpenAIConfig();
     if (apiKey) return { ...model, apiKey };
     const auth = z
       .record(z.string(), z.object({ key: z.string().optional() }))
@@ -278,7 +278,8 @@ export default async function plugin(bb: BbPluginApi) {
     const config = await modelConfig();
     for (const [index, budget] of TRANSCRIPT_BUDGETS.entries()) {
       try {
-        return await askVerdict(config, stateFor(buildTranscript(entries, budget)), signal, recordCall);
+        const state = stateFor(buildTranscript(entries, budget));
+        return await askVerdict(config, state, signal, recordCall, (message) => bb.log.info(message));
       } catch (error) {
         if (!(error instanceof ModelError && error.tooLong) || index === TRANSCRIPT_BUDGETS.length - 1) throw error;
       }

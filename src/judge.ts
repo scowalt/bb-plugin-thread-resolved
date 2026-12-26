@@ -1,19 +1,21 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 
 export const QUESTION =
   "Is all of the work for this thread either resolved or picked up by another thread?";
 
-/** OpenCode's System One endpoint for each provider id, as auth.json and opencode.jsonc name them. */
 const ENDPOINTS = {
+  openai: "https://api.openai.com/v1/decisions",
   "opencode-go": "https://opencode.ai/inference/go/systemone/v1/systemone",
   opencode: "https://opencode.ai/inference/systemone/v1/systemone",
 } as const;
 export type Provider = keyof typeof ENDPOINTS;
-export interface DecisionModel {
-  provider: Provider;
-  model: string;
-}
+const OPENAI = { provider: "openai", model: "gpt-6-luna" } as const;
+type OpenCodeModel = { provider: Exclude<Provider, "openai">; model: string };
+export type DecisionModel = OpenCodeModel | typeof OPENAI;
 export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 
 const isProvider = (id: string): id is Provider => Object.hasOwn(ENDPOINTS, id);
@@ -24,9 +26,10 @@ export function parseDecisionModel(id: string): DecisionModel {
   const slash = text.indexOf("/");
   const provider = slash === -1 ? BARE_ID_PROVIDER : text.slice(0, slash);
   const model = slash === -1 ? text : text.slice(slash + 1);
-  if (!isProvider(provider) || model === "") {
+  if (provider === OPENAI.provider && model === OPENAI.model) return OPENAI;
+  if (!isProvider(provider) || provider === "openai" || model === "") {
     throw new Error(
-      `Unknown decision model "${id}": use provider/model, with provider opencode-go or opencode, such as ${DEFAULT_DECISION_MODEL}.`,
+      `Unknown decision model: use provider/model, such as ${DEFAULT_DECISION_MODEL}, opencode/jev-1.13 or openai/gpt-6-luna.`,
     );
   }
   return { provider, model };
@@ -34,7 +37,19 @@ export function parseDecisionModel(id: string): DecisionModel {
 
 /** The provider's key from OpenCode's auth.json, else the other one's: one key works on both endpoints, and billing follows the endpoint. */
 export function apiKeyFor(auth: Record<string, { key?: string | undefined }>, provider: Provider): string | undefined {
+  if (provider === "openai") return undefined;
   return auth[provider]?.key ?? auth.opencode?.key ?? auth["opencode-go"]?.key;
+}
+
+export async function loadOpenAIConfig(): Promise<ModelConfig> {
+  const directory = join(homedir(), ".config/bb-thread-resolved");
+  const read = async (file: string) => (await readFile(join(directory, file), "utf8").catch(() => "")).trim();
+  const [apiKey, organization] = await Promise.all([read("openai-api-key"), read("organization")]);
+  if (!apiKey) throw new Error("Missing OpenAI key in ~/.config/bb-thread-resolved/openai-api-key.");
+  if (!/^org-[\w-]+$/.test(organization)) {
+    throw new Error("Missing or invalid OpenAI organization ID in ~/.config/bb-thread-resolved/organization.");
+  }
+  return { ...OPENAI, apiKey, organization };
 }
 
 export interface RelatedThread {
@@ -106,9 +121,9 @@ export class ModelError extends Error {
   }
 }
 
-export interface ModelConfig extends DecisionModel {
-  apiKey: string;
-}
+export type ModelConfig =
+  | (OpenCodeModel & { apiKey: string })
+  | (typeof OPENAI & { apiKey: string; organization: string });
 
 /** Both from 0 to 1. */
 export interface Verdict {
@@ -118,9 +133,26 @@ export interface Verdict {
   progress: number;
 }
 
+const probability = z.number().min(0).max(1);
+const openAIAnswerSchema = z.object({
+  model: z.string().regex(/^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/),
+  answers: z.tuple([
+    z.object({ type: z.literal("predicate"), name: z.literal("resolved"), probability }),
+    z.object({
+      type: z.literal("score"),
+      name: z.literal("progress"),
+      probabilities: z
+        .array(z.object({ value: z.int().min(0).max(PROGRESS_LEVELS.length - 1), probability }))
+        .length(PROGRESS_LEVELS.length)
+        .transform((entries) => Object.fromEntries(entries.map(({ value, probability }) => [value, probability])))
+        .refine((levels) => Object.keys(levels).length === PROGRESS_LEVELS.length),
+    }),
+  ]),
+});
+const contextLengthError = z.object({ error: z.object({ code: z.literal("context_length_exceeded") }) });
 const answerSchema = z.object({
   answers: z.object({
-    resolved: z.object({ noul: z.number().min(0).max(1) }),
+    resolved: z.object({ noul: probability }),
     progress: z.object({ probabilities: z.record(z.string(), z.number()) }),
   }),
 });
@@ -133,32 +165,84 @@ function retryAfterMs(header: string | null): number | null {
   return header !== null && /^\d+$/.test(header.trim()) ? Number(header.trim()) * 1000 : null;
 }
 
-/** `onAnswered` runs when the response is 2xx, before its body is read: OpenCode bills every answered request. */
+function requestBody({ provider, model }: DecisionModel, state: string) {
+  if (provider === "openai") {
+    return {
+      model,
+      input: state,
+      questions: [
+        {
+          type: "predicate",
+          name: "resolved",
+          instructions: `${INSTRUCTIONS}\n\nTrue: ${CRITERIA.true}\n\nFalse: ${CRITERIA.false}`,
+        },
+        {
+          type: "score",
+          name: "progress",
+          instructions: PROGRESS_INSTRUCTIONS,
+          levels: PROGRESS_LEVELS.map((label) => ({ label })),
+        },
+      ],
+    };
+  }
+  return {
+    model,
+    state,
+    questions: {
+      resolved: { type: "noul", instructions: INSTRUCTIONS, criteria: CRITERIA },
+      progress: { type: "score", instructions: PROGRESS_INSTRUCTIONS, criteria: PROGRESS_LEVELS },
+    },
+  };
+}
+
+function verdict(confidence: number, probabilities: Record<string, number>): Verdict {
+  const likelihood = (level: number) => probabilities[String(level)] ?? 0;
+  const level = [...PROGRESS_LEVELS.keys()].reduce((best, next) => (likelihood(next) > likelihood(best) ? next : best));
+  return { confidence, progress: level / (PROGRESS_LEVELS.length - 1) };
+}
+
+/** Count every 2xx response before reading its body, even if a question was refused. */
 export async function askVerdict(
   config: ModelConfig,
   state: string,
   signal: AbortSignal,
   onAnswered: () => void,
+  info?: (message: string) => void,
 ): Promise<Verdict> {
   const response = await fetch(ENDPOINTS[config.provider], {
     method: "POST",
     signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    ...(config.provider === "openai" && { redirect: "error" }),
     headers: {
+      ...(config.provider === "openai" && { "OpenAI-Organization": config.organization }),
       "content-type": "application/json",
       authorization: `Bearer ${config.apiKey}`,
       "user-agent": "bb-plugin-thread-resolved",
     },
-    body: JSON.stringify({
-      model: config.model,
-      state,
-      questions: {
-        resolved: { type: "noul", instructions: INSTRUCTIONS, criteria: CRITERIA },
-        progress: { type: "score", instructions: PROGRESS_INSTRUCTIONS, criteria: PROGRESS_LEVELS },
-      },
-    }),
+    body: JSON.stringify(requestBody(config, state)),
+  }).catch((error: unknown) => {
+    if (config.provider === "openai") throw new Error("OpenAI Decisions request failed.");
+    throw error;
   });
   if (response.ok) onAnswered();
   const body: unknown = await response.json().catch(() => null);
+  if (config.provider === "openai") {
+    if (!response.ok) {
+      throw new ModelError(
+        `OpenAI Decisions answered ${response.status}.`,
+        response.status,
+        contextLengthError.safeParse(body).success,
+        retryAfterMs(response.headers.get("retry-after")),
+      );
+    }
+    const result = openAIAnswerSchema.safeParse(body);
+    if (!result.success) throw new Error("OpenAI Decisions refused a question or returned an invalid response.");
+    const { model, answers: [resolved, progress] } = result.data;
+    const id = response.headers.get("x-request-id");
+    const requestId = id && /^req_[\w-]+$/.test(id) && !id.includes(config.apiKey) ? id : "unknown";
+    info?.(`OpenAI Decisions model=${model} requested-organization=${config.organization} x-request-id=${requestId}`);
+    return verdict(resolved.probability, progress.probabilities);
+  }
   if (!response.ok) {
     const error = errorSchema.safeParse(body);
     const message = error.success ? error.data : JSON.stringify(body)?.slice(0, 300);
@@ -170,7 +254,5 @@ export async function askVerdict(
     );
   }
   const { answers } = answerSchema.parse(body);
-  const likelihood = (level: number) => answers.progress.probabilities[String(level)] ?? 0;
-  const level = [...PROGRESS_LEVELS.keys()].reduce((best, next) => (likelihood(next) > likelihood(best) ? next : best));
-  return { confidence: answers.resolved.noul, progress: level / (PROGRESS_LEVELS.length - 1) };
+  return verdict(answers.resolved.noul, answers.progress.probabilities);
 }

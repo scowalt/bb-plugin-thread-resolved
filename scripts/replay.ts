@@ -1,9 +1,3 @@
-// Re-judges threads with the question in this checkout, to see how a question
-// change moves confidences and progress before it ships. Prints one JSON line per thread.
-//
-//   bb thread-resolved list --json | jq -r '.[].threadId' | npx tsx scripts/replay.ts
-//   npx tsx scripts/replay.ts thr_abc123 thr_def456
-//   npx tsx scripts/replay.ts --model opencode/jev-1.13-free thr_abc123   # another model than the setting
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -13,7 +7,7 @@ import {
   apiKeyFor,
   askVerdict,
   buildState,
-  DEFAULT_DECISION_MODEL,
+  loadOpenAIConfig,
   parseDecisionModel,
   PROMPT_VERSION,
   type ModelConfig,
@@ -39,8 +33,9 @@ async function show(id: string): Promise<ShownThread["thread"] | null> {
 }
 
 async function config(override: string | undefined): Promise<ModelConfig> {
-  const settings = await bb<{ values?: Record<string, unknown> }>("plugin", "config", "thread-resolved").catch((): { values?: Record<string, unknown> } => ({}));
-  const model = parseDecisionModel(override ?? String(settings.values?.decisionModel ?? DEFAULT_DECISION_MODEL));
+  const id = override ?? (await bb<{ values: { decisionModel: string } }>("plugin", "config", "thread-resolved")).values.decisionModel;
+  const model = parseDecisionModel(id);
+  if (model.provider === "openai") return loadOpenAIConfig();
   const auth = JSON.parse(await readFile(join(homedir(), ".local/share/opencode/auth.json"), "utf8"));
   const apiKey = apiKeyFor(auth, model.provider);
   if (!apiKey) throw new Error("No API key in ~/.local/share/opencode/auth.json; log in with `opencode auth login`.");

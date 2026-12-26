@@ -69,23 +69,49 @@ defaults to `opencode-go/jev-1.14`, OpenCode Go's decision model on its System
 One endpoint. Go bills it at list price, $0.042 per 1M input tokens, from the
 monthly allowance every Go model shares. $10 of `jev-1.14` a month uses all of
 it on Go ($40 on Go Plus). With no `apiKey` set, the plugin reads the key
-OpenCode saved in `~/.local/share/opencode/auth.json`.
-
-`checksPerDay` (default 500) caps the calls the model answered in any 24 hours.
-500 a day is about $6.50 a month at list price, about two thirds of that
-allowance on Go. A refused call or a failed request is not counted, since
-OpenCode does not bill it. The count survives a reload. At the cap, checks wait
-until the oldest call is a day old, and the CLI's `check` still runs. Two
-checks run at a time.
+OpenCode saved in `~/.local/share/opencode/auth.json`. At 500 checks a day,
+`jev-1.14` costs about $6.50 a month at list price, about two thirds of the
+Go allowance.
 
 Console models take the `opencode/` prefix: `opencode/jev-1.13-free` is free
 with a small daily allowance, shared with anything else that uses OpenCode's
 free models, and `opencode/jev-1.13` bills your pay-as-you-go balance. A bare
 id such as `jev-1.13` names a Console model.
 
-Any refusal from the endpoint except "too long" (a 429, a 402, a 503, and so
-on) pauses all checks, for the provider's `Retry-After` when it gives one and
-5 minutes when it doesn't.
+### Use OpenAI Decisions instead
+
+Opting in sends the thread text and related thread details described above to
+[OpenAI Decisions](https://developers.openai.com/api/reference/resources/decisions/methods/create)
+instead of OpenCode. OpenAI bills the API account associated with the key.
+
+1. On the bb server, save your OpenAI API key as plain text in
+   `~/.config/bb-thread-resolved/openai-api-key`. Make the file readable only
+   by the account that runs bb, with mode `600`.
+2. Save the [organization ID](https://platform.openai.com/settings/organization/general)
+   that owns the key in `~/.config/bb-thread-resolved/organization`. The plugin
+   sends it in the `OpenAI-Organization` header on every Decisions request.
+3. Run `bb plugin config thread-resolved set decisionModel openai/gpt-6-luna`.
+
+The plugin and replay script read only those files for OpenAI. They ignore the
+`apiKey` setting, OpenCode credentials, and environment variables. If the key
+is missing or OpenAI refuses either question, the check reports an error
+without trying another provider. Successful checks log the returned model,
+requested organization, and request ID in `bb plugin logs thread-resolved`.
+
+To switch back, run `bb plugin config thread-resolved set decisionModel opencode-go/jev-1.14`.
+Switching models keeps existing verdicts. Use `bb thread-resolved check <thread-id>`
+to ask the new model about a thread now.
+
+### Call limits
+
+`checksPerDay` defaults to 500 calls in any 24 hours across providers. Every
+HTTP 2xx response counts, even if the body is invalid or a question was refused.
+A failed request or HTTP error does not count. The count survives a reload.
+At the cap, automatic checks wait until the oldest call is a day old. The CLI's
+`check` still runs. Two checks run at a time.
+
+An HTTP error other than a length limit pauses automatic checks for the
+provider's `Retry-After` in seconds, or 5 minutes if it gives none.
 
 ```sh
 bb plugin config thread-resolved set decisionModel opencode/jev-1.13-free
@@ -120,8 +146,9 @@ one JSON confidence per line, without touching stored verdicts:
 bb thread-resolved list --json | jq -r '.[].threadId' | bun scripts/replay.ts
 ```
 
-It uses the configured model. Pass `--model opencode/jev-1.13-free` to try
-another without changing settings.
+It uses the configured model. Pass `--model openai/gpt-6-luna` to try OpenAI
+without changing settings. Replay reads the key and organization files where you
+run the script and makes API calls outside the plugin's daily cap.
 
 ## Release
 

@@ -1,7 +1,12 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../server";
 import type { ThreadVerdict } from "./contract";
+
+vi.mock("node:os", async (original) => ({ ...(await original<typeof import("node:os")>()), homedir: vi.fn() }));
 
 interface VerdictList {
   threads: ThreadVerdict[];
@@ -397,9 +402,82 @@ describe("decision model", () => {
     expect(bare.requests).toMatchObject([{ url: CONSOLE, model: "jev-1.13" }]);
   });
 
-  it("records an unknown provider as the thread's error without calling anyone", async () => {
-    const { requests, status } = await requestFor({ decisionModel: "openai/gpt-6" });
+  it.each(["other/jev-1.14", "openai/gpt-6"])("rejects %s without calling anyone", async (decisionModel) => {
+    const { requests, status } = await requestFor({ decisionModel });
     expect(requests).toEqual([]);
     expect(status.error).toContain("use provider/model");
+  });
+});
+
+describe("OpenAI Decisions", () => {
+  const decisionModel = "openai/gpt-6-luna";
+  let home: string;
+  let keyFile: string;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "thread-resolved-"));
+    vi.mocked(homedir).mockReturnValue(home);
+    const directory = join(home, ".config/bb-thread-resolved");
+    await mkdir(directory, { recursive: true });
+    keyFile = join(directory, "openai-api-key");
+    vi.stubGlobal("fetch", vi.fn());
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true });
+  });
+
+  it("uses only its key file and logs the returned model and request identifiers, not the input or key", async () => {
+    await writeFile(keyFile, "  dedicated-key\n");
+    await writeFile(join(home, ".config/bb-thread-resolved/organization"), "org-example\n");
+    const headers = { "x-request-id": "req_example" };
+    const model = "gpt-6-luna-2026-12-01";
+    const probabilities = [
+      { value: 2, probability: 0.6 },
+      { value: 0, probability: 0.1 },
+      { value: 3, probability: 0.1 },
+      { value: 1, probability: 0.2 },
+    ];
+    const answers = [
+      { type: "predicate", name: "resolved", probability: 0.85 },
+      { type: "score", name: "progress", score: 1.7, confidence: 0.6, probabilities },
+    ];
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ model, answers }, { headers }));
+    const events = [{ type: "item/completed", seq: 1, data: { item: { type: "agentMessage", text: "private reply" } } }];
+    const { harness, list } = await start(events, false, { decisionModel });
+    await harness.runCli(["check", THREAD]);
+
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+    expect(url).toBe("https://api.openai.com/v1/decisions");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer dedicated-key");
+    expect(new Headers(init?.headers).get("openai-organization")).toBe("org-example");
+    expect(init?.redirect).toBe("error");
+    expect(JSON.parse(String(init?.body)).input).toContain("private reply");
+    expect((await list()).threads).toMatchObject([{ resolved: true, confidence: 0.85, progress: 2 / 3 }]);
+    const info = harness.logEntries.filter(({ level }) => level === "info").map(({ message }) => message).join("\n");
+    for (const id of [model, "requested-organization=org-example", headers["x-request-id"]]) expect(info).toContain(id);
+    expect(JSON.stringify(harness.logEntries)).not.toMatch(/private reply|dedicated-key|test-key/);
+  });
+
+  it.each([undefined, "not-an-id"])("makes no request without a valid organization: %s", async (organization) => {
+    await writeFile(keyFile, "dedicated-key");
+    if (organization) await writeFile(join(home, ".config/bb-thread-resolved/organization"), organization);
+    const { harness } = await start([], false, { decisionModel });
+    const result = await harness.runCli(["check", THREAD, "--json"]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(JSON.parse(result.stdout).error).toContain("~/.config/bb-thread-resolved/organization");
+  });
+
+  it.each([undefined, "  \n"])("does not fall back to settings, auth.json or the environment for key file %s", async (key) => {
+    if (key !== undefined) await writeFile(keyFile, key);
+    vi.stubEnv("OPENAI_API_KEY", "environment-key");
+    const directory = join(home, ".local/share/opencode");
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "auth.json"), JSON.stringify({ openai: { key: "auth-key" }, opencode: { key: "console" } }));
+    const { harness } = await start([], false, { decisionModel });
+    const result = await harness.runCli(["check", THREAD, "--json"]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(JSON.parse(result.stdout).error).toContain("~/.config/bb-thread-resolved/openai-api-key");
   });
 });

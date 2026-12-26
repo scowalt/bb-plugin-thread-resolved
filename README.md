@@ -87,13 +87,16 @@ instead of OpenCode. OpenAI bills the API account associated with the key.
 1. On the bb server, save your OpenAI API key as plain text in
    `~/.config/bb-thread-resolved/openai-api-key`. Make the file readable only
    by the account that runs bb, with mode `600`.
-2. Run `bb plugin config thread-resolved set decisionModel openai/gpt-6-luna`.
+2. Save the [organization ID](https://platform.openai.com/settings/organization/general)
+   that owns the key in `~/.config/bb-thread-resolved/organization`. The plugin
+   sends it in the `OpenAI-Organization` header on every Decisions request.
+3. Run `bb plugin config thread-resolved set decisionModel openai/gpt-6-luna`.
 
-The plugin and replay script read only that file for OpenAI. They ignore the
+The plugin and replay script read only those files for OpenAI. They ignore the
 `apiKey` setting, OpenCode credentials, and environment variables. If the key
 is missing or OpenAI refuses either question, the check reports an error
 without trying another provider. Successful checks log the returned model,
-organization, and request ID in `bb plugin logs thread-resolved`.
+requested organization, and request ID in `bb plugin logs thread-resolved`.
 
 To switch back, run `bb plugin config thread-resolved set decisionModel opencode-go/jev-1.14`.
 Switching models keeps existing verdicts. Use `bb thread-resolved check <thread-id>`
@@ -144,7 +147,7 @@ bb thread-resolved list --json | jq -r '.[].threadId' | bun scripts/replay.ts
 ```
 
 It uses the configured model. Pass `--model openai/gpt-6-luna` to try OpenAI
-without changing settings. Replay reads the key file on the machine where you
+without changing settings. Replay reads the key and organization files where you
 run the script and makes API calls outside the plugin's daily cap.
 
 ## Release

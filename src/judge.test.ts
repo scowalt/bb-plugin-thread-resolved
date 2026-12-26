@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiKeyFor, askVerdict, parseDecisionModel } from "./judge";
+import { apiKeyFor, askVerdict, type ModelConfig } from "./judge";
 
 describe("apiKeyFor", () => {
   it("prefers the model's own provider, and falls back to the other one", () => {
@@ -18,7 +18,7 @@ describe("apiKeyFor", () => {
 
 describe("Decisions protocol", () => {
   const model = "gpt-6-luna";
-  const config = { ...parseDecisionModel(`openai/${model}`), apiKey: "private-key" };
+  const config: ModelConfig = { provider: "openai", model, apiKey: "private-key", organization: "org-example" };
   const signal = new AbortController().signal;
   const resolved = { name: "resolved", type: "predicate", probability: 0.5 };
   const probabilities = [0.1, 0.4, 0.4, 0.1].map((probability, value) => ({ value, probability }));
@@ -30,7 +30,7 @@ describe("Decisions protocol", () => {
       .mockResolvedValueOnce(Response.json({ answers: { resolved: { noul: 0.5 }, progress: { probabilities: { 1: 1 } } } }))
       .mockResolvedValueOnce(Response.json({ model, answers: [resolved, progress] }));
     vi.stubGlobal("fetch", request);
-    await askVerdict({ ...parseDecisionModel("opencode-go/jev-1.14"), apiKey: "go" }, "thread", signal, vi.fn());
+    await askVerdict({ provider: "opencode-go", model: "jev-1.14", apiKey: "go" }, "thread", signal, vi.fn());
     expect(await askVerdict(config, "thread", signal, vi.fn())).toEqual({ confidence: 0.5, progress: 1 / 3 });
     const [go, openAI] = request.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
     const { instructions, criteria } = go.questions.resolved;

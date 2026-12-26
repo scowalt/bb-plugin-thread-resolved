@@ -13,10 +13,9 @@ const ENDPOINTS = {
   opencode: "https://opencode.ai/inference/systemone/v1/systemone",
 } as const;
 export type Provider = keyof typeof ENDPOINTS;
-export interface DecisionModel {
-  provider: Provider;
-  model: string;
-}
+const OPENAI = { provider: "openai", model: "gpt-6-luna" } as const;
+type OpenCodeModel = { provider: Exclude<Provider, "openai">; model: string };
+export type DecisionModel = OpenCodeModel | typeof OPENAI;
 export const DEFAULT_DECISION_MODEL = "opencode-go/jev-1.14";
 
 const isProvider = (id: string): id is Provider => Object.hasOwn(ENDPOINTS, id);
@@ -27,7 +26,8 @@ export function parseDecisionModel(id: string): DecisionModel {
   const slash = text.indexOf("/");
   const provider = slash === -1 ? BARE_ID_PROVIDER : text.slice(0, slash);
   const model = slash === -1 ? text : text.slice(slash + 1);
-  if (!isProvider(provider) || model === "" || (provider === "openai" && model !== "gpt-6-luna")) {
+  if (provider === OPENAI.provider && model === OPENAI.model) return OPENAI;
+  if (!isProvider(provider) || provider === "openai" || model === "") {
     throw new Error(
       `Unknown decision model: use provider/model, such as ${DEFAULT_DECISION_MODEL}, opencode/jev-1.13 or openai/gpt-6-luna.`,
     );
@@ -41,11 +41,15 @@ export function apiKeyFor(auth: Record<string, { key?: string | undefined }>, pr
   return auth[provider]?.key ?? auth.opencode?.key ?? auth["opencode-go"]?.key;
 }
 
-export async function loadOpenAIKey(): Promise<string> {
-  const path = ".config/bb-thread-resolved/openai-api-key";
-  const key = (await readFile(join(homedir(), path), "utf8").catch(() => "")).trim();
-  if (!key) throw new Error(`No OpenAI API key: save it as plain text in ~/${path}.`);
-  return key;
+export async function loadOpenAIConfig(): Promise<ModelConfig> {
+  const directory = join(homedir(), ".config/bb-thread-resolved");
+  const read = async (file: string) => (await readFile(join(directory, file), "utf8").catch(() => "")).trim();
+  const [apiKey, organization] = await Promise.all([read("openai-api-key"), read("organization")]);
+  if (!apiKey) throw new Error("Missing OpenAI key in ~/.config/bb-thread-resolved/openai-api-key.");
+  if (!/^org-[\w-]+$/.test(organization)) {
+    throw new Error("Missing or invalid OpenAI organization ID in ~/.config/bb-thread-resolved/organization.");
+  }
+  return { ...OPENAI, apiKey, organization };
 }
 
 export interface RelatedThread {
@@ -117,9 +121,9 @@ export class ModelError extends Error {
   }
 }
 
-export interface ModelConfig extends DecisionModel {
-  apiKey: string;
-}
+export type ModelConfig =
+  | (OpenCodeModel & { apiKey: string })
+  | (typeof OPENAI & { apiKey: string; organization: string });
 
 /** Both from 0 to 1. */
 export interface Verdict {
@@ -208,7 +212,9 @@ export async function askVerdict(
   const response = await fetch(ENDPOINTS[config.provider], {
     method: "POST",
     signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+    ...(config.provider === "openai" && { redirect: "error" }),
     headers: {
+      ...(config.provider === "openai" && { "OpenAI-Organization": config.organization }),
       "content-type": "application/json",
       authorization: `Bearer ${config.apiKey}`,
       "user-agent": "bb-plugin-thread-resolved",
@@ -232,13 +238,9 @@ export async function askVerdict(
     const result = openAIAnswerSchema.safeParse(body);
     if (!result.success) throw new Error("OpenAI Decisions refused a question or returned an invalid response.");
     const { model, answers: [resolved, progress] } = result.data;
-    const header = (name: string) => {
-      const id = response.headers.get(name);
-      return id && /^[\w.-]+$/.test(id) && !id.includes(config.apiKey) ? id : "unknown";
-    };
-    info?.(
-      `OpenAI Decisions model=${model} openai-organization=${header("openai-organization")} x-request-id=${header("x-request-id")}`,
-    );
+    const id = response.headers.get("x-request-id");
+    const requestId = id && /^req_[\w-]+$/.test(id) && !id.includes(config.apiKey) ? id : "unknown";
+    info?.(`OpenAI Decisions model=${model} requested-organization=${config.organization} x-request-id=${requestId}`);
     return verdict(resolved.probability, progress.probabilities);
   }
   if (!response.ok) {

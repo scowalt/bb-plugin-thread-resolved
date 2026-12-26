@@ -14,7 +14,7 @@ import {
   askVerdict,
   buildState,
   DEFAULT_DECISION_MODEL,
-  loadOpenAIKey,
+  loadOpenAIConfig,
   ModelError,
   parseDecisionModel,
   PROMPT_VERSION,
@@ -38,7 +38,6 @@ const RETRY_AFTER_ERROR_MS = 10 * 60_000;
 const RELATED_RECHECK_MS = 15 * 60_000;
 const PAUSE_AFTER_RATE_LIMIT_MS = 5 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
-// A thread too long at one budget is retried at the next.
 const TRANSCRIPT_BUDGETS = [60_000, 30_000, 15_000];
 const EVENT_PAGE = 100;
 
@@ -63,7 +62,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "string",
       label: "Decision model",
       description:
-        "Use opencode-go/jev-1.14, a Console model such as opencode/jev-1.13-free or opencode/jev-1.13, or openai/gpt-6-luna. OpenAI reads its key only from ~/.config/bb-thread-resolved/openai-api-key.",
+        "Use opencode-go/jev-1.14, a Console model such as opencode/jev-1.13-free or opencode/jev-1.13, or openai/gpt-6-luna. OpenAI requires openai-api-key and organization files in ~/.config/bb-thread-resolved/.",
       default: DEFAULT_DECISION_MODEL,
     },
     threshold: {
@@ -174,7 +173,7 @@ export default async function plugin(bb: BbPluginApi) {
   async function modelConfig(): Promise<ModelConfig> {
     const { decisionModel, apiKey } = await settings.get();
     const model = parseDecisionModel(decisionModel);
-    if (model.provider === "openai") return { ...model, apiKey: await loadOpenAIKey() };
+    if (model.provider === "openai") return loadOpenAIConfig();
     if (apiKey) return { ...model, apiKey };
     const auth = z
       .record(z.string(), z.object({ key: z.string().optional() }))

@@ -33,9 +33,10 @@ Settings (`bb plugin config thread-resolved`): `decisionModel` (default
 0.7), `apiKey` (OpenCode only, empty reads OpenCode's saved key), `lookbackDays` (default 3).
 
 `openai/gpt-6-luna` sends the thread and related thread details to OpenAI
-Decisions instead of OpenCode. It reads only the plain text key file
-`~/.config/bb-thread-resolved/openai-api-key` on the bb server. Never print the key.
+Decisions instead of OpenCode. It reads the key from `openai-api-key` and the
+organization ID from `organization`, both in `~/.config/bb-thread-resolved/`
+on the bb server. Never print the key.
 There is no fallback. A refusal or malformed answer counts against `checksPerDay`
-if the HTTP status is 2xx. Successful checks log the returned model, organization,
+if the HTTP status is 2xx. Successful checks log the returned model, requested organization,
 and request ID in `bb plugin logs thread-resolved`. Changing models keeps stored
 verdicts. Use `check` to ask the new model now.

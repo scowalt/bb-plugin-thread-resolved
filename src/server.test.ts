@@ -429,7 +429,8 @@ describe("OpenAI Decisions", () => {
 
   it("uses only its key file and logs the returned model and request identifiers, not the input or key", async () => {
     await writeFile(keyFile, "  dedicated-key\n");
-    const headers = { "openai-organization": "org-example", "x-request-id": "req_example" };
+    await writeFile(join(home, ".config/bb-thread-resolved/organization"), "org-example\n");
+    const headers = { "x-request-id": "req_example" };
     const model = "gpt-6-luna-2026-12-01";
     const probabilities = [
       { value: 2, probability: 0.6 },
@@ -450,11 +451,22 @@ describe("OpenAI Decisions", () => {
     const [url, init] = vi.mocked(fetch).mock.calls[0]!;
     expect(url).toBe("https://api.openai.com/v1/decisions");
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer dedicated-key");
+    expect(new Headers(init?.headers).get("openai-organization")).toBe("org-example");
+    expect(init?.redirect).toBe("error");
     expect(JSON.parse(String(init?.body)).input).toContain("private reply");
     expect((await list()).threads).toMatchObject([{ resolved: true, confidence: 0.85, progress: 2 / 3 }]);
     const info = harness.logEntries.filter(({ level }) => level === "info").map(({ message }) => message).join("\n");
-    for (const id of [model, ...Object.values(headers)]) expect(info).toContain(id);
+    for (const id of [model, "requested-organization=org-example", headers["x-request-id"]]) expect(info).toContain(id);
     expect(JSON.stringify(harness.logEntries)).not.toMatch(/private reply|dedicated-key|test-key/);
+  });
+
+  it.each([undefined, "not-an-id"])("makes no request without a valid organization: %s", async (organization) => {
+    await writeFile(keyFile, "dedicated-key");
+    if (organization) await writeFile(join(home, ".config/bb-thread-resolved/organization"), organization);
+    const { harness } = await start([], false, { decisionModel });
+    const result = await harness.runCli(["check", THREAD, "--json"]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(JSON.parse(result.stdout).error).toContain("~/.config/bb-thread-resolved/organization");
   });
 
   it.each([undefined, "  \n"])("does not fall back to settings, auth.json or the environment for key file %s", async (key) => {

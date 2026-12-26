@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - name: Version in package.json is plain X.Y.Z
         run: |
           bun -e 'const { version } = await Bun.file("package.json").json(); if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`package.json version ${version} is not plain X.Y.Z`)'
@@ -40,7 +40,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - name: Publish the next version if what ships changed
         env:
           GH_TOKEN: ${{ github.token }}
